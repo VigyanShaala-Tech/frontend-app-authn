@@ -9,8 +9,8 @@ import { isFieldFilled, isFieldShown } from './fieldUtils';
 const EMAIL_REGEX = /^\S+@\S+\.\S+$/;
 const URL_REGEX = /^(https?:\/\/)?[\w.-]+\.[a-z]{2,}(\/.*)?$/i;
 
-export const validateFieldLocally = (field, formValues, formatMessage) => {
-  if (!isFieldShown(field, formValues)) {
+export const validateFieldLocally = (field, formValues, formatMessage, allFields = []) => {
+  if (!isFieldShown(field, formValues, allFields)) {
     return { valid: true, message: '' };
   }
 
@@ -139,11 +139,11 @@ export const validateFieldLocally = (field, formValues, formatMessage) => {
 };
 
 export const isStepValid = (step, formValues, fieldErrors, validationStatus) => {
-  const visibleFields = step.fields.filter((field) => isFieldShown(field, formValues));
+  const visibleFields = step.fields.filter((field) => isFieldShown(field, formValues, step.fields));
 
   const requiredOk = visibleFields
     .filter((f) => f.required)
-    .every((f) => isFieldFilled(f, formValues));
+    .every((f) => isFieldFilled(f, formValues, step.fields));
 
   if (!requiredOk) {
     return false;
