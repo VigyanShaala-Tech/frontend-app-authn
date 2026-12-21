@@ -10,6 +10,7 @@ import {
   fieldHasOtherOption,
   getDependentOptions,
   getFieldOptions,
+  isParentAnswerReady,
   isFieldShown,
   isOtherSelected,
 } from '../../utils/fieldUtils';
@@ -141,7 +142,7 @@ const CohortFieldRenderer = ({
     return null;
   }
 
-  if (!isFieldShown(field, formValues)) {
+  if (!isFieldShown(field, formValues, allFields)) {
     return null;
   }
 
@@ -248,7 +249,8 @@ const CohortFieldRenderer = ({
       case 'select': {
         const options = buildSelectOptions();
         const showOtherInput = fieldHasOtherOption(field) && isOtherSelected(field, value);
-        const isDisabled = field.disabled || (field.dependsOn && !formValues[field.dependsOn]);
+        const isDisabled = field.disabled
+          || (field.dependsOn && !isParentAnswerReady(formValues[field.dependsOn]));
 
         return (
           <>
@@ -293,30 +295,38 @@ const CohortFieldRenderer = ({
           />
         );
 
-      case 'multiselect':
+      case 'multiselect': {
+        // Dependent multiselects (e.g. Subject Sub Field) must use parent-filtered options
+        // the same way select fields do (VSSUP-85).
+        const options = buildSelectOptions();
+        const isDisabled = field.disabled
+          || (field.dependsOn && !isParentAnswerReady(formValues[field.dependsOn]));
         return (
-          <CustomSearchDropdown
-            id={field.name}
-            options={getFieldOptions(field)}
-            value={Array.isArray(value) ? value : []}
-            multiple
-            isInvalid={!!error}
-            placeholder={field.placeholder}
-            maxSelections={field.maxSelections}
-            onMaxSelectionsExceeded={() => {
-              if (!field.maxSelections || !onFieldError) {
-                return;
-              }
-              onFieldError(
-                field.name,
-                intl.formatMessage(formValidationMessages.multiselectMaxSelections, {
-                  maxSelections: field.maxSelections,
-                }),
-              );
-            }}
-            onChange={(vals) => handleChange(field.name, vals, field.isEligibilityField)}
-          />
+          <div className={isDisabled ? 'cohort-field__dropdown-disabled' : ''}>
+            <CustomSearchDropdown
+              id={field.name}
+              options={isDisabled ? [] : options}
+              value={Array.isArray(value) ? value : []}
+              multiple
+              isInvalid={!!error}
+              placeholder={field.placeholder}
+              maxSelections={field.maxSelections}
+              onMaxSelectionsExceeded={() => {
+                if (!field.maxSelections || !onFieldError) {
+                  return;
+                }
+                onFieldError(
+                  field.name,
+                  intl.formatMessage(formValidationMessages.multiselectMaxSelections, {
+                    maxSelections: field.maxSelections,
+                  }),
+                );
+              }}
+              onChange={(vals) => handleChange(field.name, vals, field.isEligibilityField)}
+            />
+          </div>
         );
+      }
 
       case 'textarea':
         return (
@@ -502,7 +512,7 @@ CohortFieldRenderer.propTypes = {
     hiddenMessage: PropTypes.string,
     visible: PropTypes.bool,
     disabled: PropTypes.bool,
-    dependsOn: PropTypes.string,
+    dependsOn: PropTypes.oneOfType([PropTypes.string, PropTypes.arrayOf(PropTypes.string)]),
     rows: PropTypes.number,
     checkboxLabel: PropTypes.string,
     checkedValue: PropTypes.oneOfType([PropTypes.string, PropTypes.bool]),

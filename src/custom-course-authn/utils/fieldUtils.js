@@ -49,22 +49,62 @@ export const getParentLookupKey = (parentField, parentValue) => {
   return option?.id ?? parentValue;
 };
 
+const parentAnswerValues = (parentValue) => {
+  if (parentValue == null || parentValue === '') {
+    return [];
+  }
+  if (Array.isArray(parentValue)) {
+    return parentValue.filter((item) => item != null && String(item).trim() !== '');
+  }
+  return [parentValue];
+};
+
+const lookupDependentOptionsForParentValue = (field, parentField, parentValue) => {
+  const key = parentField
+    ? getParentLookupKey(parentField, parentValue)
+    : parentValue;
+  return field.optionsByParent[key]
+    || field.optionsByParent[String(key)]
+    || field.optionsByParent[parentValue]
+    || [];
+};
+
 export const getDependentOptions = (field, formValues, parentField) => {
   if (!field.dependsOn || !field.optionsByParent) {
     return getFieldOptions(field);
   }
-  const parentValue = formValues[field.dependsOn];
-  if (!parentValue) {
+  const parentValues = parentAnswerValues(formValues[field.dependsOn]);
+  if (!parentValues.length) {
     return [];
   }
-  const key = parentField
-    ? getParentLookupKey(parentField, parentValue)
-    : parentValue;
-  const options = field.optionsByParent[key]
-    || field.optionsByParent[String(key)]
-    || field.optionsByParent[parentValue]
-    || [];
-  return options.map(normalizeOption);
+  // Multiselect parents (e.g. Physics + Chemistry) → union child options (VSSUP-85).
+  const merged = [];
+  const seen = new Set();
+  parentValues.forEach((parentValue) => {
+    lookupDependentOptionsForParentValue(field, parentField, parentValue).forEach((option) => {
+      const normalized = normalizeOption(option);
+      const dedupeKey = String(normalized.value);
+      if (seen.has(dedupeKey)) {
+        return;
+      }
+      seen.add(dedupeKey);
+      merged.push(normalized);
+    });
+  });
+  return merged;
+};
+
+export const isParentAnswerReady = (parentValue) => parentAnswerValues(parentValue).length > 0;
+
+export const isOtherParentAnswer = (parentValue) => {
+  const values = parentAnswerValues(parentValue);
+  if (!values.length) {
+    return false;
+  }
+  return values.every((value) => {
+    const text = String(value).trim();
+    return text === OTHER_OPTION_VALUE || text.toLowerCase() === 'other';
+  });
 };
 
 export const isFieldVisible = () => true;
@@ -200,12 +240,25 @@ const isFieldVisibleByConditions = (field, formValues) => {
   ));
 };
 
-export const isFieldShown = (field, formValues) => {
+export const isFieldShown = (field, formValues, allFields = []) => {
   if (field.type === 'hidden') {
     return false;
   }
-  if (field.dependsOn && !formValues[field.dependsOn]) {
-    return false;
+  if (field.dependsOn) {
+    const parentValue = formValues[field.dependsOn];
+    if (!isParentAnswerReady(parentValue) || isOtherParentAnswer(parentValue)) {
+      return false;
+    }
+    // Hide dependents when the selected parent has no master-table options
+    // (e.g. Country=Other / Japan with no states yet). Show again once DB has rows.
+    if (field.optionsByParent) {
+      const parentField = (allFields || []).find((item) => item.name === field.dependsOn);
+      const realOptions = getDependentOptions(field, formValues, parentField)
+        .filter((option) => !isOtherOption(option));
+      if (!realOptions.length) {
+        return false;
+      }
+    }
   }
   return isFieldVisibleByConditions(field, formValues);
 };
@@ -266,8 +319,8 @@ export const isFileUploadAnswer = (value) => (
   Boolean(value) && typeof value === 'object' && !(value instanceof File) && Boolean(value.uploadId)
 );
 
-export const isFieldFilled = (field, formValues) => {
-  if (!isFieldShown(field, formValues) || !isInputFieldType(field.type)) {
+export const isFieldFilled = (field, formValues, allFields = []) => {
+  if (!isFieldShown(field, formValues, allFields) || !isInputFieldType(field.type)) {
     return true;
   }
   const value = formValues[field.name];
@@ -335,7 +388,7 @@ export const buildSubmitPayload = (steps, formValues) => {
 
   steps.forEach((step) => {
     step.fields.forEach((field) => {
-      if (!isFieldShown(field, formValues)) {
+      if (!isFieldShown(field, formValues, step.fields)) {
         return;
       }
 
